@@ -59,33 +59,37 @@ jobs:
           cd "$RUNNER_TEMP/fox_sync"
           ./orangefox_sync.sh --branch 14.1 --path "$RUNNER_TEMP/fox_14.1" 2>&1 | tee "$RUNNER_TEMP/artifacts/sync.log"
 
-      - name: Copy trees and apply Sony FBE patches
+      - name: Prepare trees, factory blobs and patches
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/fox_14.1/device/sony" "$RUNNER_TEMP/fox_14.1/vendor/sony"
-          cp -a device_tree "$RUNNER_TEMP/fox_14.1/device/sony/pdx256"
-          cp -a vendor_tree "$RUNNER_TEMP/fox_14.1/vendor/sony/pdx256"
+          PORT_DIR="$PWD/port"
+          SRC_DIR="$RUNNER_TEMP/fox_14.1"
+
+          mkdir -p "$SRC_DIR/device/sony" "$SRC_DIR/vendor/sony"
+          cp -a device_tree "$SRC_DIR/device/sony/pdx256"
+          cp -a vendor_tree "$SRC_DIR/vendor/sony/pdx256"
+
+          python3 "$PORT_DIR/tools/prepare-factory.py"
+          python3 "$PORT_DIR/tools/prepare.py" "$SRC_DIR" || echo ">>> prepare.py returned non-zero, continuing with selective patches"
 
           apply_patch() {
             local target_dir="$1"
             local patch_file="$2"
             if [ -d "$target_dir" ] && [ -f "$patch_file" ]; then
-              echo ">>> Trying $patch_file in $target_dir"
-              if git -C "$target_dir" apply --check "$patch_file"; then
+              if git -C "$target_dir" apply --check "$patch_file" 2>/dev/null; then
                 git -C "$target_dir" apply "$patch_file"
                 echo ">>> Applied $patch_file"
               else
-                echo ">>> WARNING: $patch_file did not apply cleanly (skipping)"
+                echo ">>> Skipped $patch_file (already applied or context differs)"
               fi
             fi
           }
 
-          PORT_DIR="$PWD/port"
-          apply_patch "$RUNNER_TEMP/fox_14.1/system/vold" "$PORT_DIR/patches/system-vold.patch"
-          apply_patch "$RUNNER_TEMP/fox_14.1/packages/modules/adb" "$PORT_DIR/patches/packages-modules-adb.patch"
-          apply_patch "$RUNNER_TEMP/fox_14.1/bootable/recovery" "$PORT_DIR/patches/bootable-recovery.patch"
+          apply_patch "$SRC_DIR/system/vold" "$PORT_DIR/patches/system-vold.patch"
+          apply_patch "$SRC_DIR/packages/modules/adb" "$PORT_DIR/patches/packages-modules-adb.patch"
+          apply_patch "$SRC_DIR/bootable/recovery" "$PORT_DIR/patches/bootable-recovery.patch"
 
-      - name: Compile OrangeFox Recovery
+      - name: Compile and package OrangeFox Recovery (Sony AVB)
         env:
           LC_ALL: en_US.UTF-8
           LANG: en_US.UTF-8
@@ -93,22 +97,34 @@ jobs:
           ALLOW_MISSING_DEPENDENCIES: "true"
         run: |
           set -eo pipefail
+          PORT_DIR="$PWD/port"
+          SRC_DIR="$RUNNER_TEMP/fox_14.1"
+
           sudo install -m 600 /dev/null "$RUNNER_TEMP/fox-build.swap"
           sudo fallocate -l 4G "$RUNNER_TEMP/fox-build.swap"
           sudo mkswap "$RUNNER_TEMP/fox-build.swap"
           sudo swapon "$RUNNER_TEMP/fox-build.swap"
 
-          cd "$RUNNER_TEMP/fox_14.1"
+          cd "$SRC_DIR"
           set +e
           source build/envsetup.sh
-          lunch twrp_pdx256-ap2a-eng || lunch twrp_pdx256-trunk_staging-eng || exit 1
+          lunch twrp_pdx256-ap2a-eng || exit 1
+          host_out=$(get_build_var HOST_OUT)
+          product_out=$(get_build_var PRODUCT_OUT)
           set -e
-          mka -j2 adbd recoveryimage 2>&1 | tee "$RUNNER_TEMP/artifacts/build.log"
 
-          OUT_DIR="$RUNNER_TEMP/fox_14.1/out/target/product/pdx256"
-          cp -v "$OUT_DIR"/OrangeFox-*.zip "$RUNNER_TEMP/artifacts/" || true
-          cp -v "$OUT_DIR"/OrangeFox-*.img "$RUNNER_TEMP/artifacts/" || true
-          cp -v "$OUT_DIR/recovery.img" "$RUNNER_TEMP/artifacts/" || true
+          m -j2 adbd recoveryimage "$host_out/bin/checkpolicy" "$host_out/bin/secilc" \
+            android.hardware.gatekeeper-V1-ndk android.hardware.security.keymint-V3-ndk \
+            android.security.aaid_aidl-cpp android.system.keystore2-V4-ndk libresetprop libsysutils \
+            2>&1 | tee "$RUNNER_TEMP/artifacts/build.log"
+
+          python3 "$PORT_DIR/tools/package.py" \
+            --source "$SRC_DIR" \
+            --product-out "$product_out" \
+            --host-out "$host_out" \
+            --output "$RUNNER_TEMP/artifacts/orangefox-pdx256.img"
+
+          cp -v "$product_out"/OrangeFox-*.zip "$RUNNER_TEMP/artifacts/" || true
 
       - name: Upload build artifacts and logs
         if: always()
