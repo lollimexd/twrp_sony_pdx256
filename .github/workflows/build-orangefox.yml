@@ -50,6 +50,8 @@ jobs:
       - name: Sync OrangeFox 14.1 sources
         run: |
           set -euo pipefail
+          sudo curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+          sudo chmod a+rx /usr/local/bin/repo
           git config --global user.name "Builder"
           git config --global user.email "builder@localhost"
           git config --global color.ui false
