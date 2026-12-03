@@ -92,15 +92,17 @@ jobs:
           GOMEMLIMIT: 8GiB
           ALLOW_MISSING_DEPENDENCIES: "true"
         run: |
-          set -euo pipefail
+          set -eo pipefail
           sudo install -m 600 /dev/null "$RUNNER_TEMP/fox-build.swap"
           sudo fallocate -l 4G "$RUNNER_TEMP/fox-build.swap"
           sudo mkswap "$RUNNER_TEMP/fox-build.swap"
           sudo swapon "$RUNNER_TEMP/fox-build.swap"
 
           cd "$RUNNER_TEMP/fox_14.1"
+          set +e
           source build/envsetup.sh
-          lunch twrp_pdx256-eng
+          lunch twrp_pdx256-eng || exit 1
+          set -e
           mka -j2 adbd recoveryimage 2>&1 | tee "$RUNNER_TEMP/artifacts/build.log"
 
           OUT_DIR="$RUNNER_TEMP/fox_14.1/out/target/product/pdx256"
