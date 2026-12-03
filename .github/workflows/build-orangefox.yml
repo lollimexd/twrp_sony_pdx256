@@ -101,7 +101,7 @@ jobs:
           cd "$RUNNER_TEMP/fox_14.1"
           set +e
           source build/envsetup.sh
-          lunch twrp_pdx256-eng || exit 1
+          lunch twrp_pdx256-ap2a-eng || lunch twrp_pdx256-trunk_staging-eng || exit 1
           set -e
           mka -j2 adbd recoveryimage 2>&1 | tee "$RUNNER_TEMP/artifacts/build.log"
 
